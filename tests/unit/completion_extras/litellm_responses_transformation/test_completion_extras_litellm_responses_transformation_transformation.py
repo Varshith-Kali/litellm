@@ -2576,6 +2576,62 @@ def test_transform_request_reads_an_empty_extra_body_as_absent_without_drop_para
 
 
 @pytest.mark.parametrize(
+    ("model", "litellm_params"),
+    [
+        ("gpt-5.4", {"custom_llm_provider": "azure"}),
+        ("gpt-5.4", {"custom_llm_provider": "azure_ai"}),
+        ("azure/gpt-5.4", {}),
+        ("azure_ai/gpt-5.4", {}),
+    ],
+    ids=["azure", "azure-ai", "azure-model-prefix", "azure-ai-model-prefix"],
+)
+def test_transform_request_keeps_azure_auth_params_out_of_the_responses_extra_body(model, litellm_params):
+    auth_params: Final = {
+        "azure_ad_token": "<API_KEY>",
+        "azure_ad_token_provider": lambda: "<API_KEY>",
+        "tenant_id": "tenant",
+        "client_id": "client",
+        "client_secret": "<API_KEY>",
+        "azure_username": "user",
+        "azure_password": "<API_KEY>",
+        "azure_scope": "scope",
+        "api_key": "<API_KEY>",
+        "api_base": "https://example.com",
+        "api_version": "2025-01-01",
+        "extra_headers": {"x-test": "1"},
+    }
+
+    result: Final = LiteLLMResponsesTransformationHandler().transform_request(
+        model=model,
+        messages=[{"role": "user", "content": "hi"}],
+        optional_params={"extra_body": {**auth_params, "custom_key": "kept"}},
+        litellm_params={
+            **litellm_params,
+            "azure_ad_token": "<API_KEY>",
+            "extra_body": {**auth_params, "deployment_key": "also-kept"},
+        },
+        headers={},
+        litellm_logging_obj=Mock(),
+    )
+
+    assert result["extra_body"] == {"deployment_key": "also-kept", "custom_key": "kept"}
+    assert result["azure_ad_token"] == "<API_KEY>"
+
+
+def test_transform_request_passes_extra_body_through_for_other_providers():
+    result: Final = LiteLLMResponsesTransformationHandler().transform_request(
+        model="gpt-5.4",
+        messages=[{"role": "user", "content": "hi"}],
+        optional_params={"extra_body": {"custom_key": "kept"}},
+        litellm_params={"custom_llm_provider": "openai", "extra_body": {"deployment_key": "also-kept"}},
+        headers={},
+        litellm_logging_obj=Mock(),
+    )
+
+    assert result["extra_body"] == {"deployment_key": "also-kept", "custom_key": "kept"}
+
+
+@pytest.mark.parametrize(
     "deferred_tool",
     [
         {"type": "function", "function": {"name": "lookup"}, "defer_loading": True},

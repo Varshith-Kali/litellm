@@ -72,6 +72,7 @@ from litellm.litellm_core_utils.reasoning_effort_utils import (
     without_persistent_reasoning_items,
 )
 from litellm.litellm_core_utils.tool_fields import drop_policy, qualified_member_name
+from litellm.llms.azure_ai.common_utils import AZURE_ENTRA_LITELLM_PARAM_KEYS
 from litellm.llms.base_llm.base_model_iterator import BaseModelResponseIterator
 from litellm.llms.base_llm.bridges.completion_transformation import (
     CompletionTransformationBridge,
@@ -265,6 +266,17 @@ def _effort_with_requested_summary(nested_effort: object, top_level_effort: obje
 
 _LIFTED_EXTRA_BODY_PARAMS: Final = frozenset({*ResponsesAPIOptionalRequestParams.__annotations__, "reasoning_effort"})
 _RESERVED_EXTRA_BODY_PARAMS: Final = frozenset({"conversation", "input", "model"})
+_AZURE_PROVIDERS: Final = frozenset({"azure", "azure_ai"})
+_AZURE_AUTH_EXTRA_BODY_PARAMS: Final = AZURE_ENTRA_LITELLM_PARAM_KEYS | frozenset(
+    {"azure_ad_token_provider", "api_key", "api_base", "api_version", "extra_headers"}
+)
+
+
+def _extra_body_params_to_exclude(model: str, provider: str | None) -> frozenset[str]:
+    is_azure: Final = provider in _AZURE_PROVIDERS or (provider is None and model.split("/", 1)[0] in _AZURE_PROVIDERS)
+    return _RESERVED_EXTRA_BODY_PARAMS | _AZURE_AUTH_EXTRA_BODY_PARAMS if is_azure else _RESERVED_EXTRA_BODY_PARAMS
+
+
 _REASONING_PARAMS: Final = frozenset({"reasoning", "reasoning_effort"})
 
 
@@ -1872,13 +1884,18 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
         remaining_extra_body: Final = as_str_mapping(typed_optional_params.get("extra_body"))
         existing_extra_body: Final = as_str_mapping(request_data.get("extra_body"))
         if remaining_extra_body or existing_extra_body:
+            excluded_extra_body_params: Final = _extra_body_params_to_exclude(model, provider)
             merged_extra_body: Final = {
                 **{
                     key: value
                     for key, value in (existing_extra_body or {}).items()
-                    if key not in _RESERVED_EXTRA_BODY_PARAMS
+                    if key not in excluded_extra_body_params
                 },
-                **(remaining_extra_body or {}),
+                **{
+                    key: value
+                    for key, value in (remaining_extra_body or {}).items()
+                    if key not in excluded_extra_body_params
+                },
             }
             if merged_extra_body:
                 request_data["extra_body"] = merged_extra_body
